@@ -1,11 +1,12 @@
-// Configuración del sitio Vivero Bosque Vivo.
-// Completa estos valores después de crear tu proyecto en Supabase (ver README.md).
-// La "anon key" de Supabase es pública por diseño: la seguridad la dan las políticas RLS de supabase/schema.sql.
+// Configuración del sitio Vivero Bosque Vivo (sin base de datos externa).
+// Los datos viven en data/plantas.json y data/ejemplares.json dentro del repositorio.
+// El panel /admin publica los cambios en GitHub y Vercel vuelve a desplegar solo.
 window.BV_CONFIG = {
-  SUPABASE_URL: '',        // ej: 'https://abcdefgh.supabase.co'
-  SUPABASE_ANON_KEY: '',   // Supabase > Project Settings > API > anon public
-  SITE_URL: '',            // ej: 'https://bosquevivo.cl' (se usa en los códigos QR)
-  WHATSAPP: '',            // solo números con código país, ej: '56912345678'
-  INSTAGRAM: '',           // usuario sin @
+  GITHUB_REPO: '',        // ej: 'n0imposta/viverobosquevivo'  (usuario/repositorio)
+  GITHUB_BRANCH: 'main',  // rama que despliega Vercel
+  GITHUB_CARPETA: '',     // carpeta del sitio dentro del repo; vacío si index.html está en la raíz
+  SITE_URL: '',           // ej: 'https://viverobosquevivo.vercel.app' (se usa en los códigos QR)
+  WHATSAPP: '',           // solo números con código país, ej: '56912345678'
+  INSTAGRAM: '',          // usuario sin @
   EMAIL: ''
 };

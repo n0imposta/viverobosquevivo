@@ -1,14 +1,20 @@
 // Panel de administración — Vivero Bosque Vivo
+// Sin base de datos: lee y escribe data/plantas.json y data/ejemplares.json en GitHub.
+// Vercel vuelve a desplegar el sitio automáticamente con cada cambio publicado.
 (function () {
-  const sb = BV.sb;
   const esc = BV.esc;
+  const cfg = BV.cfg;
   const $ = (id) => document.getElementById(id);
-  const vistas = ['vista-config', 'vista-login', 'vista-panel'];
+  const vistas = ['vista-login', 'vista-panel'];
   const mostrar = (id) => vistas.forEach((v) => $(v).classList.toggle('oculto', v !== id));
+  const CLAVE = 'bv_admin_github';
 
+  let gh = null;          // { repo, token, rama, carpeta }
   let especies = [];
   let ejemplares = [];
-  let editando = null; // especie en edición (null = nueva)
+  let sha = { plantas: null, ejemplares: null };
+  let pendiente = false;
+  let editando = null;
 
   function aviso(msg, error) {
     const a = $('aviso');
@@ -16,46 +22,74 @@
     a.classList.toggle('error', !!error);
     a.classList.remove('oculto');
     clearTimeout(aviso.t);
-    aviso.t = setTimeout(() => a.classList.add('oculto'), error ? 6000 : 3000);
+    aviso.t = setTimeout(() => a.classList.add('oculto'), error ? 7000 : 3500);
   }
 
-  const baseUrl = () => (BV.cfg.SITE_URL || location.origin).replace(/\/+$/, '');
-  const urlEjemplar = (codigo) => baseUrl() + '/arbol/' + encodeURIComponent(codigo);
-  function qrSvg(texto, celda) {
-    const qr = qrcode(0, 'M');
-    qr.addData(texto);
-    qr.make();
-    return qr.createSvgTag({ cellSize: celda || 3, margin: 2, scalable: true });
+  function marcarPendiente(v) {
+    pendiente = v;
+    $('pendientes').classList.toggle('oculto', !v);
+    try { if (v) localStorage.setItem('bv_borrador', JSON.stringify({ especies, ejemplares })); else localStorage.removeItem('bv_borrador'); } catch (e) { /* sin almacenamiento */ }
   }
-  function qrPng(texto) {
-    const qr = qrcode(0, 'M');
-    qr.addData(texto);
-    qr.make();
-    return qr.createDataURL(10, 4);
+  window.addEventListener('beforeunload', (e) => { if (pendiente) { e.preventDefault(); e.returnValue = ''; } });
+
+  // ---------- GitHub ----------
+  const ruta = (archivo) => (gh.carpeta ? gh.carpeta.replace(/^\/+|\/+$/g, '') + '/' : '') + archivo;
+  async function api(metodo, camino, cuerpo) {
+    const r = await fetch('https://api.github.com/repos/' + gh.repo + camino, {
+      method: metodo,
+      headers: { Authorization: 'Bearer ' + gh.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+        ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined
+    });
+    const datos = r.status === 204 ? null : await r.json().catch(() => null);
+    if (!r.ok) { const e = new Error((datos && datos.message) || ('Error ' + r.status)); e.status = r.status; throw e; }
+    return datos;
+  }
+  const b64aTexto = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
+  function bytesAb64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  const textoAb64 = (t) => bytesAb64(new TextEncoder().encode(t));
+
+  async function leerJSON(archivo) {
+    try {
+      const d = await api('GET', '/contents/' + ruta(archivo) + '?ref=' + encodeURIComponent(gh.rama));
+      return { datos: JSON.parse(b64aTexto(d.content)), sha: d.sha };
+    } catch (e) {
+      if (e.status === 404) return { datos: [], sha: null };
+      throw e;
+    }
+  }
+  async function escribir(archivo, b64, mensaje, shaActual) {
+    const d = await api('PUT', '/contents/' + ruta(archivo), {
+      message: mensaje, content: b64, branch: gh.rama, ...(shaActual ? { sha: shaActual } : {})
+    });
+    return d.content.sha;
   }
 
   // ---------- Sesión ----------
+  function guardado() {
+    try { return JSON.parse(sessionStorage.getItem(CLAVE) || localStorage.getItem(CLAVE) || 'null'); } catch (e) { return null; }
+  }
   async function iniciar() {
-    if (!sb) return mostrar('vista-config');
-    const { data } = await sb.auth.getSession();
-    if (data.session) await entrar(data.session); else mostrar('vista-login');
-    sb.auth.onAuthStateChange((evento, sesion) => {
-      if (evento === 'SIGNED_OUT' || !sesion) { $('usuario').classList.add('oculto'); mostrar('vista-login'); }
-    });
+    $('l-repo').value = cfg.GITHUB_REPO || '';
+    const g = guardado();
+    if (g && g.token) {
+      gh = g;
+      try { await entrar(); return; } catch (e) { cerrarSesion(); mostrarErrorLogin(e.message); return; }
+    }
+    mostrar('vista-login');
   }
 
-  async function entrar(sesion) {
-    const { data: esAdmin, error } = await sb.rpc('es_admin');
-    if (error || !esAdmin) {
-      await sb.auth.signOut();
-      mostrarErrorLogin('Este usuario no tiene permisos de administrador.');
-      return;
-    }
-    $('usuario-correo').textContent = sesion.user.email;
+  async function entrar() {
+    const repo = await api('GET', '');
+    if (!repo.permissions || !repo.permissions.push) throw new Error('El token no tiene permiso de escritura en ' + gh.repo + '.');
+    $('usuario-correo').textContent = gh.repo;
     $('usuario').classList.remove('oculto');
     mostrar('vista-panel');
-    await cargarEspecies();
-    await cargarEjemplares();
+    await cargar();
   }
 
   function mostrarErrorLogin(msg) {
@@ -65,21 +99,88 @@
     e.classList.remove('oculto');
   }
 
+  function cerrarSesion() {
+    gh = null;
+    try { sessionStorage.removeItem(CLAVE); localStorage.removeItem(CLAVE); } catch (e) { /* */ }
+    $('usuario').classList.add('oculto');
+    mostrar('vista-login');
+  }
+
   $('form-login').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const email = $('l-email').value.trim();
-    const password = $('l-pass').value;
-    if (!email || password.length < 8) return mostrarErrorLogin('Ingresa tu correo y una contraseña de al menos 8 caracteres.');
+    const repo = $('l-repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$|\/+$/g, '');
+    const token = $('l-token').value.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return mostrarErrorLogin('Escribe el repositorio como usuario/repositorio.');
+    if (token.length < 20) return mostrarErrorLogin('Pega tu token de GitHub.');
+    gh = { repo, token, rama: cfg.GITHUB_BRANCH || 'main', carpeta: cfg.GITHUB_CARPETA || '' };
     $('btn-login').disabled = true;
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
-    $('btn-login').disabled = false;
-    if (error) return mostrarErrorLogin('Correo o contraseña incorrectos.');
-    $('login-error').classList.add('oculto');
-    $('l-pass').value = '';
-    await entrar(data.session);
+    try {
+      await entrar();
+      $('login-error').classList.add('oculto');
+      $('l-token').value = '';
+      const almacen = $('l-recordar').checked ? localStorage : sessionStorage;
+      try { almacen.setItem(CLAVE, JSON.stringify(gh)); } catch (e) { /* */ }
+    } catch (e) {
+      gh = null;
+      mostrarErrorLogin(e.status === 401 ? 'Token inválido o vencido.' : e.status === 404 ? 'No se encontró el repositorio o el token no tiene acceso a él.' : e.message);
+    } finally { $('btn-login').disabled = false; }
   });
 
-  $('salir').addEventListener('click', () => sb.auth.signOut());
+  $('salir').addEventListener('click', () => {
+    if (pendiente && !confirm('Tienes cambios sin publicar. ¿Salir igual?')) return;
+    marcarPendiente(false);
+    cerrarSesion();
+  });
+
+  // ---------- Carga y publicación ----------
+  async function cargar() {
+    const [p, e] = await Promise.all([leerJSON('data/plantas.json'), leerJSON('data/ejemplares.json')]);
+    especies = p.datos; ejemplares = e.datos;
+    sha = { plantas: p.sha, ejemplares: e.sha };
+    let borrador = null;
+    try { borrador = JSON.parse(localStorage.getItem('bv_borrador') || 'null'); } catch (err) { /* */ }
+    if (borrador && confirm('Hay cambios sin publicar de una sesión anterior. ¿Recuperarlos?')) {
+      especies = borrador.especies; ejemplares = borrador.ejemplares; marcarPendiente(true);
+    } else marcarPendiente(false);
+    refrescar();
+  }
+
+  function ordenar() { especies.sort((a, b) => ((a.orden || 0) - (b.orden || 0)) || a.nombre.localeCompare(b.nombre, 'es')); }
+  function refrescar() {
+    ordenar();
+    pintarEspecies();
+    const opciones = especies.map((p) => '<option value="' + esc(p.slug) + '">' + esc(p.nombre) + '</option>').join('');
+    const f = $('ej-filtro').value;
+    $('lote-especie').innerHTML = opciones;
+    $('ej-filtro').innerHTML = '<option value="">Todas las especies</option>' + opciones;
+    $('ej-filtro').value = f;
+    pintarEjemplares();
+  }
+
+  $('publicar').addEventListener('click', async () => {
+    if (!pendiente) return aviso('No hay cambios por publicar.');
+    const b = $('publicar');
+    b.disabled = true; b.textContent = 'Publicando…';
+    try {
+      sha.plantas = await escribir('data/plantas.json', textoAb64(JSON.stringify(especies, null, 1) + '\n'), 'Panel: actualiza catálogo de especies', sha.plantas);
+      sha.ejemplares = await escribir('data/ejemplares.json', textoAb64(JSON.stringify(ejemplares, null, 1) + '\n'), 'Panel: actualiza ejemplares', sha.ejemplares);
+      marcarPendiente(false);
+      aviso('¡Publicado! El sitio se actualiza en menos de un minuto.');
+    } catch (e) {
+      aviso(e.status === 409 || e.status === 422
+        ? 'Alguien más cambió los datos. Recarga la página para traer la última versión (tus cambios quedan guardados como borrador).'
+        : 'No se pudo publicar: ' + e.message, true);
+    } finally { b.disabled = false; b.textContent = 'Publicar cambios'; }
+  });
+
+  $('descargar').addEventListener('click', () => {
+    [['plantas.json', especies], ['ejemplares.json', ejemplares]].forEach(([n, d]) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1) + '\n'], { type: 'application/json' }));
+      a.download = n; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+  });
 
   // ---------- Pestañas ----------
   document.querySelectorAll('.adm-tab').forEach((t) => t.addEventListener('click', () => {
@@ -89,16 +190,6 @@
   }));
 
   // ---------- Especies ----------
-  async function cargarEspecies() {
-    const { data, error } = await sb.from('especies').select('*').order('orden').order('nombre');
-    if (error) return aviso('No se pudieron cargar las especies: ' + error.message, true);
-    especies = data;
-    pintarEspecies();
-    const opciones = especies.map((p) => '<option value="' + esc(p.slug) + '">' + esc(p.nombre) + '</option>').join('');
-    $('lote-especie').innerHTML = opciones;
-    $('ej-filtro').innerHTML = '<option value="">Todas las especies</option>' + opciones;
-  }
-
   function pintarEspecies() {
     const q = $('esp-buscar').value.trim().toLowerCase();
     const lista = especies.filter((p) => !q || (p.nombre + ' ' + p.cientifico).toLowerCase().includes(q));
@@ -123,19 +214,20 @@
   const dlg = $('dlg-especie');
   const CAMPOS_TEXTO = ['nombre', 'slug', 'cientifico', 'nombre_alt', 'tipo', 'estado_conservacion', 'descripcion', 'foto', 'luz', 'riego', 'sustrato', 'manejo', 'clima', 'preparacion', 'precaucion'];
   const CAMPOS_BOOL = ['disponible', 'destacada', 'medicinal'];
+  let fotoLocal = null; // vista previa de una foto recién subida (aún no desplegada)
 
   function slugify(s) {
     return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ñ/g, 'n')
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
   }
-
   function previewFoto() {
-    const u = BV.urlSegura(form.foto.value);
+    const u = fotoLocal || BV.urlSegura(form.foto.value);
     $('foto-prev').innerHTML = u ? '<img src="' + esc(u) + '" alt="Vista previa">' : '';
   }
 
   function abrirEditor(p) {
     editando = p;
+    fotoLocal = null;
     form.reset();
     $('esp-error').classList.add('oculto');
     $('dlg-titulo').textContent = p ? 'Editar: ' + p.nombre : 'Nueva especie';
@@ -154,26 +246,28 @@
 
   form.nombre.addEventListener('input', () => { if (!form.slug.dataset.manual) form.slug.value = slugify(form.nombre.value); });
   form.slug.addEventListener('input', () => { form.slug.dataset.manual = '1'; });
-  form.foto.addEventListener('input', previewFoto);
+  form.foto.addEventListener('input', () => { fotoLocal = null; previewFoto(); });
   dlg.querySelectorAll('[data-cerrar]').forEach((b) => b.addEventListener('click', () => dlg.close()));
 
   $('f-foto-archivo').addEventListener('change', async (ev) => {
     const archivo = ev.target.files[0];
     if (!archivo) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(archivo.type)) return aviso('Formato no permitido. Usa JPG, PNG o WebP.', true);
-    if (archivo.size > 5 * 1024 * 1024) return aviso('La imagen supera 5 MB.', true);
-    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[archivo.type];
-    const base = slugify(form.nombre.value || 'especie') || 'especie';
-    const ruta = 'especies/' + base + '-' + Date.now() + '.' + ext;
-    aviso('Subiendo foto…');
-    const { error } = await sb.storage.from('fotos').upload(ruta, archivo, { contentType: archivo.type, upsert: false });
-    if (error) return aviso('No se pudo subir la foto: ' + error.message, true);
-    form.foto.value = sb.storage.from('fotos').getPublicUrl(ruta).data.publicUrl;
-    previewFoto();
-    aviso('Foto subida. Recuerda guardar la especie.');
+    const tipos = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+    if (!tipos[archivo.type]) return aviso('Formato no permitido. Usa JPG, PNG o WebP.', true);
+    if (archivo.size > 3 * 1024 * 1024) return aviso('La imagen supera 3 MB. Redúcela antes de subirla.', true);
+    const nombre = (slugify(form.nombre.value || 'especie') || 'especie') + '-' + Date.now() + '.' + tipos[archivo.type];
+    aviso('Subiendo foto a GitHub…');
+    try {
+      const bytes = new Uint8Array(await archivo.arrayBuffer());
+      await escribir('assets/img/fotos/' + nombre, bytesAb64(bytes), 'Panel: sube foto ' + nombre, null);
+      form.foto.value = '/assets/img/fotos/' + nombre;
+      fotoLocal = URL.createObjectURL(archivo);
+      previewFoto();
+      aviso('Foto subida. Se verá en el sitio después de publicar y desplegar.');
+    } catch (e) { aviso('No se pudo subir la foto: ' + e.message, true); }
   });
 
-  form.addEventListener('submit', async (ev) => {
+  form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const err = $('esp-error');
     const datos = {};
@@ -183,61 +277,54 @@
     datos.orden = parseInt(form.orden.value, 10) || 100;
     datos.usos = form.usos.value.split('\n').map((s) => s.trim()).filter(Boolean);
     datos.foto = datos.foto ? (BV.urlSegura(datos.foto) || null) : null;
-    if (!datos.nombre) { err.textContent = 'El nombre es obligatorio.'; err.classList.remove('oculto'); return; }
-    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(datos.slug)) { err.textContent = 'El identificador solo admite minúsculas, números y guiones.'; err.classList.remove('oculto'); return; }
+    const fallo = (m) => { err.textContent = m; err.classList.remove('oculto'); };
+    if (!datos.nombre) return fallo('El nombre es obligatorio.');
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(datos.slug)) return fallo('El identificador solo admite minúsculas, números y guiones.');
+    if (especies.some((p) => p.slug === datos.slug && p !== editando)) return fallo('Ya existe una especie con ese identificador.');
 
-    $('esp-guardar').disabled = true;
-    const q = editando
-      ? sb.from('especies').update(datos).eq('id', editando.id)
-      : sb.from('especies').insert(datos);
-    const { error } = await q;
-    $('esp-guardar').disabled = false;
-    if (error) {
-      err.textContent = error.code === '23505' ? 'Ya existe una especie con ese identificador.' : 'No se pudo guardar: ' + error.message;
-      err.classList.remove('oculto');
-      return;
+    if (editando) {
+      const anterior = editando.slug;
+      Object.assign(editando, datos);
+      if (anterior !== datos.slug) ejemplares.forEach((e) => { if (e.especie_slug === anterior) e.especie_slug = datos.slug; });
+    } else {
+      especies.push(datos);
     }
-    // Solo una especie insignia
-    if (datos.destacada) await sb.from('especies').update({ destacada: false }).neq('slug', datos.slug).eq('destacada', true);
+    if (datos.destacada) especies.forEach((p) => { if (p.slug !== datos.slug) p.destacada = false; });
     dlg.close();
-    aviso('Especie guardada.');
-    await cargarEspecies();
-    await cargarEjemplares();
+    marcarPendiente(true);
+    refrescar();
+    aviso('Especie guardada. Pulsa "Publicar cambios" para subirla al sitio.');
   });
 
-  $('esp-borrar').addEventListener('click', async () => {
+  $('esp-borrar').addEventListener('click', () => {
     if (!editando) return;
-    if (!confirm('¿Eliminar "' + editando.nombre + '"? Esta acción no se puede deshacer.')) return;
-    const { error } = await sb.from('especies').delete().eq('id', editando.id);
-    if (error) {
-      return aviso(error.code === '23503' ? 'No se puede eliminar: tiene ejemplares registrados. Márcala como no disponible.' : 'No se pudo eliminar: ' + error.message, true);
-    }
+    if (ejemplares.some((e) => e.especie_slug === editando.slug)) return aviso('No se puede eliminar: tiene ejemplares registrados. Márcala como no disponible.', true);
+    if (!confirm('¿Eliminar "' + editando.nombre + '"?')) return;
+    especies = especies.filter((p) => p !== editando);
     dlg.close();
-    aviso('Especie eliminada.');
-    await cargarEspecies();
+    marcarPendiente(true);
+    refrescar();
+    aviso('Especie eliminada. Pulsa "Publicar cambios" para aplicarlo.');
   });
 
-  // ---------- Ejemplares ----------
-  async function cargarEjemplares() {
-    const { data, error } = await sb.from('ejemplares').select('*').order('codigo', { ascending: false }).limit(1000);
-    if (error) return aviso('No se pudieron cargar los ejemplares: ' + error.message, true);
-    ejemplares = data;
-    pintarEjemplares();
-  }
-
+  // ---------- Ejemplares y QR ----------
+  const baseUrl = () => (cfg.SITE_URL || location.origin).replace(/\/+$/, '');
+  const urlEjemplar = (codigo) => baseUrl() + '/arbol/' + encodeURIComponent(codigo);
+  function qr(texto) { const q = qrcode(0, 'M'); q.addData(texto); q.make(); return q; }
   const nombreDe = (slug) => (especies.find((p) => p.slug === slug) || {}).nombre || slug;
+  const ESTADOS = ['En vivero', 'Reservado', 'Vendido', 'Plantado', 'Baja'];
 
   function pintarEjemplares() {
     const f = $('ej-filtro').value;
-    const lista = ejemplares.filter((e) => !f || e.especie_slug === f);
+    const lista = ejemplares.filter((e) => !f || e.especie_slug === f).slice().sort((a, b) => b.codigo.localeCompare(a.codigo));
     $('ej-todos').checked = false;
     $('ej-filas').innerHTML = lista.map((e) =>
       '<tr><td><input type="checkbox" class="ej-sel" value="' + esc(e.codigo) + '" aria-label="Seleccionar ' + esc(e.codigo) + '"></td>' +
-      '<td class="qr">' + qrSvg(urlEjemplar(e.codigo)) + '</td>' +
+      '<td class="qr">' + qr(urlEjemplar(e.codigo)).createSvgTag({ cellSize: 3, margin: 2, scalable: true }) + '</td>' +
       '<td class="nom">' + esc(e.codigo) + '</td><td>' + esc(nombreDe(e.especie_slug)) + '</td>' +
       '<td>' + (BV.fecha(e.fecha_propagacion) || '—') + '</td>' +
       '<td><label class="sr-only" for="est-' + esc(e.codigo) + '">Estado</label><select class="buscador" style="min-height:38px;flex:none" id="est-' + esc(e.codigo) + '" data-estado="' + esc(e.codigo) + '">' +
-        ['En vivero', 'Reservado', 'Vendido', 'Plantado', 'Baja'].map((s) => '<option' + (s === e.estado ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></td>' +
+        ESTADOS.map((s) => '<option' + (s === e.estado ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></td>' +
       '<td><div class="adm-acc"><a class="btn btn-sm btn-borde" href="/arbol/' + encodeURIComponent(e.codigo) + '" target="_blank" rel="noopener">Ficha</a>' +
       '<button type="button" class="btn btn-sm btn-borde" data-png="' + esc(e.codigo) + '">Descargar QR</button></div></td></tr>').join('') ||
       '<tr><td colspan="7" class="muted">Aún no hay ejemplares registrados.</td></tr>';
@@ -245,42 +332,37 @@
   $('ej-filtro').addEventListener('change', pintarEjemplares);
   $('ej-todos').addEventListener('change', (ev) => document.querySelectorAll('.ej-sel').forEach((c) => { c.checked = ev.target.checked; }));
 
-  $('ej-filas').addEventListener('change', async (ev) => {
+  $('ej-filas').addEventListener('change', (ev) => {
     const s = ev.target.closest('[data-estado]');
     if (!s) return;
-    const { error } = await sb.from('ejemplares').update({ estado: s.value }).eq('codigo', s.dataset.estado);
-    if (error) return aviso('No se pudo actualizar: ' + error.message, true);
     const e = ejemplares.find((x) => x.codigo === s.dataset.estado);
-    if (e) e.estado = s.value;
-    aviso('Estado actualizado.');
+    if (e) { e.estado = s.value; marcarPendiente(true); aviso('Estado cambiado. Recuerda publicar.'); }
   });
 
   $('ej-filas').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-png]');
     if (!b) return;
     const a = document.createElement('a');
-    a.href = qrPng(urlEjemplar(b.dataset.png));
+    a.href = qr(urlEjemplar(b.dataset.png)).createDataURL(10, 4);
     a.download = 'QR-' + b.dataset.png + '.gif';
     a.click();
   });
 
-  $('form-lote').addEventListener('submit', async (ev) => {
+  $('form-lote').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const slug = $('lote-especie').value;
     const cant = Math.min(200, Math.max(1, parseInt($('lote-cant').value, 10) || 1));
     if (!slug) return aviso('Elige una especie.', true);
-    const { data: sig, error: e1 } = await sb.rpc('siguiente_codigo');
-    if (e1) return aviso('No se pudo obtener el código: ' + e1.message, true);
-    let n = parseInt(String(sig).slice(3), 10);
-    const filas = [];
-    for (let i = 0; i < cant; i++) {
-      filas.push({ codigo: 'BV-' + String(n + i).padStart(4, '0'), especie_slug: slug,
-        fecha_propagacion: $('lote-fecha').value || null, estado: $('lote-estado').value });
+    const max = ejemplares.reduce((m, e) => Math.max(m, parseInt(String(e.codigo).slice(3), 10) || 0), 0);
+    const nuevos = [];
+    for (let i = 1; i <= cant; i++) {
+      nuevos.push({ codigo: 'BV-' + String(max + i).padStart(4, '0'), especie_slug: slug,
+        fecha_propagacion: $('lote-fecha').value || null, estado: $('lote-estado').value, notas: '' });
     }
-    const { error } = await sb.from('ejemplares').insert(filas);
-    if (error) return aviso('No se pudieron crear: ' + error.message, true);
-    aviso(cant + (cant === 1 ? ' ejemplar creado: ' : ' ejemplares creados: ') + filas[0].codigo + (cant > 1 ? ' a ' + filas[cant - 1].codigo : ''));
-    await cargarEjemplares();
+    ejemplares.push(...nuevos);
+    marcarPendiente(true);
+    pintarEjemplares();
+    aviso(cant + (cant === 1 ? ' ejemplar creado: ' : ' ejemplares creados: ') + nuevos[0].codigo + (cant > 1 ? ' a ' + nuevos[cant - 1].codigo : '') + '. Publica para activar sus QR.');
   });
 
   $('ej-imprimir').addEventListener('click', () => {
@@ -289,7 +371,8 @@
     $('etiquetas').innerHTML = sel.map((codigo) => {
       const e = ejemplares.find((x) => x.codigo === codigo);
       const p = especies.find((x) => x.slug === e.especie_slug) || {};
-      return '<div class="etiqueta">' + qrSvg(urlEjemplar(codigo), 4) + '<div><b>' + esc(p.nombre || e.especie_slug) + '</b><i>' + esc(p.cientifico || '') + '</i>' +
+      return '<div class="etiqueta">' + qr(urlEjemplar(codigo)).createSvgTag({ cellSize: 4, margin: 2, scalable: true }) +
+        '<div><b>' + esc(p.nombre || e.especie_slug) + '</b><i>' + esc(p.cientifico || '') + '</i>' +
         '<span>' + esc(codigo) + '</span><small>Escanéame para ver mis cuidados · Vivero Bosque Vivo</small></div></div>';
     }).join('');
     document.body.classList.add('imprimiendo');

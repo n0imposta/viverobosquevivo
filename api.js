@@ -1,41 +1,28 @@
-// Capa de datos: usa Supabase si está configurado; si no, el catálogo local data/plantas.json.
+// Capa de datos: catálogo en data/plantas.json y ejemplares en data/ejemplares.json (sin base de datos externa).
 window.BV = (function () {
   const cfg = window.BV_CONFIG || {};
-  const sb = (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase)
-    ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
-    : null;
-
-  let cacheLocal = null;
-  async function local() {
-    if (!cacheLocal) {
-      const r = await fetch('/data/plantas.json', { cache: 'no-cache' });
-      cacheLocal = await r.json();
+  const cache = {};
+  async function json(ruta) {
+    if (!cache[ruta]) {
+      cache[ruta] = fetch(ruta, { cache: 'no-cache' }).then((r) => {
+        if (!r.ok) throw new Error('No se pudo cargar ' + ruta);
+        return r.json();
+      });
     }
-    return cacheLocal;
+    return cache[ruta];
   }
 
   async function especies() {
-    if (sb) {
-      const { data, error } = await sb.from('especies').select('*').order('orden').order('nombre');
-      if (!error && data) return data;
-      console.warn('Supabase no respondió, uso el catálogo local.', error);
-    }
-    return (await local()).slice().sort((a, b) => (a.orden || 0) - (b.orden || 0));
+    return (await json('/data/plantas.json')).slice().sort((a, b) => (a.orden || 0) - (b.orden || 0));
   }
-
   async function especie(slug) {
-    if (sb) {
-      const { data, error } = await sb.from('especies').select('*').eq('slug', slug).maybeSingle();
-      if (!error) return data;
-    }
-    return (await local()).find((p) => p.slug === slug) || null;
+    return (await json('/data/plantas.json')).find((p) => p.slug === slug) || null;
   }
-
   async function ejemplar(codigo) {
-    if (!sb) return null;
-    const { data, error } = await sb.from('ejemplares')
-      .select('codigo, especie_slug, fecha_propagacion, estado').eq('codigo', codigo).maybeSingle();
-    return error ? null : data;
+    try {
+      const e = (await json('/data/ejemplares.json')).find((x) => x.codigo === codigo);
+      return e ? { codigo: e.codigo, especie_slug: e.especie_slug, fecha_propagacion: e.fecha_propagacion, estado: e.estado } : null;
+    } catch (err) { return null; }
   }
 
   const MAPA = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -103,5 +90,5 @@ window.BV = (function () {
       '<p>' + esc(p.descripcion) + '</p><p><strong style="color:#fff">Ver su ficha de cuidados →</strong></p></div></a>';
   }
 
-  return { sb, cfg, especies, especie, ejemplar, esc, urlSegura, fecha, precio, contacto, tarjeta, tarjetaDestacada, ICONO_HOJA };
+  return { cfg, especies, especie, ejemplar, esc, urlSegura, fecha, precio, contacto, tarjeta, tarjetaDestacada, ICONO_HOJA };
 })();

@@ -1,90 +1,86 @@
 # Vivero Bosque Vivo — sitio web + panel de administración
 
-Sitio estático (HTML, CSS y JavaScript sin compilación) listo para Vercel, con:
+Sitio estático (HTML, CSS y JavaScript, sin compilación y **sin base de datos externa**) listo para Vercel:
 
-- **Inicio** (`/`): portada con el ciprés de la cordillera como especie insignia.
-- **Catálogo** (`/catalogo`): 35 especies nativas de Cochamó con buscador y filtros.
-- **Ficha de especie** (`/especie/<slug>`): cuidados, propiedades y usos tradicionales.
-- **Ficha de ejemplar** (`/arbol/BV-0001`): la página que abre el **código QR** de cada planta.
-- **Panel de administración** (`/admin`): editar especies, subir fotos, registrar ejemplares, generar e imprimir etiquetas QR.
+- **Inicio** (`/`), **Catálogo** (`/catalogo`) con 35 especies nativas de Cochamó.
+- **Ficha de especie** (`/especie/<slug>`) y **ficha de ejemplar** (`/arbol/BV-0001`), que es la página que abre cada **código QR**.
+- **Panel de administración** (`/admin`): editar especies, precios y fotos, registrar ejemplares, descargar e imprimir etiquetas QR.
 
-Sin Supabase configurado, el sitio público funciona igual con el catálogo de `data/plantas.json`. El panel y las fichas por código QR necesitan Supabase.
+Los datos viven en dos archivos del propio repositorio:
+
+- `data/plantas.json`: catálogo de especies.
+- `data/ejemplares.json`: ejemplares con su código QR.
+
+El panel edita esos archivos **directamente en GitHub**. Vercel detecta el cambio y vuelve a publicar el sitio solo, en menos de un minuto.
 
 ---
 
-## 1. Subir a Vercel (5 minutos)
+## 1. Publicar en Vercel
 
-**Opción A: desde GitHub (recomendada)**
-1. Crea un repositorio nuevo en GitHub y sube **todo el contenido de esta carpeta** (con `index.html` en la raíz).
-2. En [vercel.com](https://vercel.com) → **Add New… → Project** → importa el repositorio.
-3. Framework Preset: **Other**. No hace falta comando de build ni carpeta de salida.
+1. Crea un repositorio en GitHub (por ejemplo `viverobosquevivo`) y sube **el contenido de esta carpeta**. `index.html`, `vercel.json` y las carpetas `admin`, `assets` y `data` deben quedar **en la raíz del repositorio**, no dentro de otra carpeta.
+2. En Vercel: **Add New… → Project** → importa ese repositorio.
+3. Configura así:
+   - **Framework Preset:** Other
+   - **Root Directory:** `./` (déjalo vacío o en la raíz; **no** elijas `admin`)
+   - Build Command y Output Directory: vacíos
 4. **Deploy**.
 
-**Opción B: con la terminal**
-```bash
-npm i -g vercel
-cd bosquevivo
-vercel --prod
-```
+> Si ya tenías el proyecto creado y en la portada aparece el panel sin estilos, ve a **Settings → Build and Deployment → Root Directory**, déjalo en la raíz (`./`) y vuelve a desplegar.
 
-## 2. Crear la base de datos (Supabase, plan gratuito)
+## 2. Configurar el sitio
 
-1. Crea un proyecto en [supabase.com](https://supabase.com).
-2. **SQL Editor → New query** → pega y ejecuta `supabase/schema.sql`.
-3. En otra consulta, pega y ejecuta `supabase/seed.sql` (carga las 35 especies).
-4. **Authentication → Providers → Email**: deja activado el correo. En **Authentication → Sign In / Providers**, **desactiva “Allow new users to sign up”** para que nadie más pueda crear cuentas.
-5. **Authentication → Users → Add user**: crea tu usuario con correo y una contraseña larga.
-6. En el SQL Editor, conviértelo en administrador (cambia el correo):
-   ```sql
-   insert into public.admins (user_id, email)
-   select id, email from auth.users where email = 'tu-correo@ejemplo.cl';
-   ```
-7. **Project Settings → API**: copia la **Project URL** y la clave **anon public**.
-
-## 3. Configurar el sitio
-
-Edita `assets/js/config.js`:
+Edita `assets/js/config.js` y sube el cambio:
 
 ```js
 window.BV_CONFIG = {
-  SUPABASE_URL: 'https://xxxx.supabase.co',
-  SUPABASE_ANON_KEY: 'eyJ...',
-  SITE_URL: 'https://tu-dominio.cl',   // la dirección final: se imprime en los QR
+  GITHUB_REPO: 'n0imposta/viverobosquevivo',
+  GITHUB_BRANCH: 'main',
+  GITHUB_CARPETA: '',                            // vacío si index.html está en la raíz del repo
+  SITE_URL: 'https://viverobosquevivo.vercel.app', // se imprime en los QR
   WHATSAPP: '569XXXXXXXX',
   INSTAGRAM: 'bosquevivo',
   EMAIL: 'contacto@bosquevivo.cl'
 };
 ```
 
-Sube el cambio (git push) y Vercel publica solo.
+> Define `SITE_URL` **antes** de imprimir etiquetas. Si después cambias a un dominio propio, los QR ya impresos seguirán apuntando al dominio antiguo (puedes redirigirlo desde Vercel).
 
-> La clave **anon** es pública por diseño. La seguridad la dan las políticas RLS del esquema: cualquiera puede **leer** el catálogo, pero solo los usuarios de la tabla `admins` pueden **crear, editar o borrar**. Nunca pongas la clave `service_role` en este sitio.
+## 3. Crear el token para el panel
 
-> Define `SITE_URL` **antes** de imprimir etiquetas: si cambias de dominio después, los QR ya impresos apuntarán al dominio antiguo.
+El panel entra con un **token de GitHub** que solo puede modificar este repositorio:
 
-## 4. Usar el panel (`/admin`)
+1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. **Repository access:** *Only select repositories* → elige tu repositorio.
+3. **Permissions → Repository permissions → Contents:** *Read and write*. Nada más.
+4. Ponle una fecha de vencimiento (por ejemplo, 1 año) y genera el token.
+5. Entra a `https://tu-sitio.vercel.app/admin`, escribe `usuario/repositorio` y pega el token.
 
-- **Especies**: editar textos, cuidados, usos, precio, disponibilidad y foto. Solo una especie puede ser la insignia (destacada).
-- **Ejemplares y QR**: registra un lote (especie, cantidad, fecha) y se crean los códigos `BV-0001`, `BV-0002`… Cada QR abre `/arbol/BV-0001`. Puedes descargar el QR o seleccionar varios e **imprimir etiquetas** (3 por fila, con nombre y código).
-- El estado de cada ejemplar (En vivero, Reservado, Vendido, Plantado) se cambia desde la tabla.
+El token queda solo en tu navegador. Con “Recordar en este equipo” se guarda en ese computador; si no, se borra al cerrar la pestaña. **No lo compartas ni lo escribas en `config.js`.** Si se filtra, revócalo en GitHub y crea otro.
+
+## 4. Usar el panel
+
+- **Especies:** edita textos, cuidados, usos, precio, disponibilidad y foto. Solo una especie es la insignia (★).
+- **Fotos:** al subir una imagen (máx. 3 MB) se guarda en `assets/img/fotos/` del repositorio.
+- **Ejemplares y QR:** registra un lote (especie, cantidad, fecha) y se crean los códigos `BV-0001`, `BV-0002`… Puedes descargar cada QR o seleccionar varios e **imprimir etiquetas** (3 por fila, con nombre y código).
+- Los cambios quedan como borrador hasta que pulsas **Publicar cambios**. En ese momento se guardan en GitHub y Vercel actualiza el sitio en menos de un minuto.
+- **Descargar JSON** te deja un respaldo de los datos.
 
 ## Estructura
 
 ```
 index.html, catalogo.html, planta.html, 404.html
-admin/            panel (index.html, admin.js, admin.css)
-assets/css        estilos
-assets/js         config.js, api.js y scripts de cada página
-assets/img        fotos del vivero
-assets/vendor     supabase-js 2 y qrcode-generator (sin CDN)
-data/plantas.json catálogo de respaldo
-supabase/         schema.sql y seed.sql (no se publican)
-vercel.json       rutas limpias, rewrites y cabeceras de seguridad (CSP)
+admin/             panel (index.html, admin.js, admin.css)
+assets/css         estilos
+assets/js          config.js, api.js y scripts de cada página
+assets/img         fotos del vivero (y fotos/ para las que subas desde el panel)
+assets/vendor      qrcode-generator
+data/              plantas.json y ejemplares.json
+vercel.json        rutas limpias, rewrites y cabeceras de seguridad (CSP)
 ```
 
 ## Notas sobre el contenido
 
-- Las especies del catálogo provienen del *Estudio de línea de base ambiental y social del predio fiscal Las Horquetas, comuna de Cochamó* (ONG Puelo Patagonia, 2020), más boldo y matico, que son especies medicinales del vivero.
+- Las especies provienen del *Estudio de línea de base ambiental y social del predio fiscal Las Horquetas, comuna de Cochamó* (ONG Puelo Patagonia, 2020), más boldo y matico, que son especies medicinales del vivero.
 - Los usos medicinales están redactados como **usos tradicionales** con precauciones. Revísalos con una fuente de salud antes de publicar.
-- **Alerce** (*Fitzroya cupressoides*) es Monumento Natural: solo propágalo con semilla o material de origen legal y documentado (consulta a CONAF). Está marcado como “Próximamente”.
-- Los precios están vacíos: complétalos desde el panel.
+- **Alerce** (*Fitzroya cupressoides*) es Monumento Natural: solo propágalo con material de origen legal y documentado (consulta a CONAF). Está marcado como “Próximamente”.
+- `data/ejemplares.json` es público, porque el sitio lo lee para mostrar cada QR. No escribas datos personales de clientes en las notas.

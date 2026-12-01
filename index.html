@@ -17,25 +17,22 @@
 <header class="adm-cab">
   <a class="marca" href="/"><svg aria-hidden="true" width="22" height="27" viewBox="0 0 28 34"><path d="M14 1 L24 14 H19 L26 24 H17 V33 H11 V24 H2 L9 14 H4 Z" fill="#A9C79A"/></svg><span>Bosque Vivo · Panel</span></a>
   <div class="adm-usuario oculto" id="usuario">
+    <span id="pendientes" class="estado oculto" style="background:#F6E7DA;color:#8A4F22">Cambios sin publicar</span>
+    <button type="button" class="btn btn-sm btn-cobre" id="publicar">Publicar cambios</button>
+    <button type="button" class="btn btn-sm btn-borde" id="descargar" style="color:#fff;border-color:#4A6358">Descargar JSON</button>
     <span id="usuario-correo" class="small"></span>
     <button type="button" class="btn btn-sm btn-blanco" id="salir">Cerrar sesión</button>
   </div>
 </header>
 
-<!-- Sin configuración -->
-<main class="adm-centro oculto" id="vista-config">
-  <div class="caja" style="max-width:560px">
-    <h1 style="font-size:28px;margin-bottom:12px">Falta configurar Supabase</h1>
-    <p class="muted">Completa <code>SUPABASE_URL</code> y <code>SUPABASE_ANON_KEY</code> en <code>assets/js/config.js</code> y ejecuta <code>supabase/schema.sql</code>. Los pasos están en el README.</p>
-  </div>
-</main>
-
-<!-- Login -->
+<!-- Login con GitHub -->
 <main class="adm-centro oculto" id="vista-login">
   <form class="caja adm-login" id="form-login" novalidate>
     <h1 style="font-size:28px">Ingresar al panel</h1>
-    <div class="campo"><label for="l-email">Correo</label><input id="l-email" type="email" autocomplete="username" required></div>
-    <div class="campo"><label for="l-pass">Contraseña</label><input id="l-pass" type="password" autocomplete="current-password" required minlength="8"></div>
+    <p class="muted small">El panel guarda los cambios directamente en tu repositorio de GitHub y Vercel publica el sitio actualizado en menos de un minuto.</p>
+    <div class="campo"><label for="l-repo">Repositorio de GitHub</label><input id="l-repo" placeholder="usuario/repositorio" autocomplete="off" required></div>
+    <div class="campo"><label for="l-token">Token de acceso de GitHub</label><input id="l-token" type="password" autocomplete="off" required><span class="ayuda">Token "fine-grained" con permiso <em>Contents: Read and write</em> solo para este repositorio. Ver README.</span></div>
+    <label class="check"><input type="checkbox" id="l-recordar"> Recordar en este equipo</label>
     <p class="adm-error oculto" id="login-error" role="alert"></p>
     <button class="btn btn-verde" type="submit" id="btn-login">Ingresar</button>
   </form>
@@ -136,7 +133,7 @@
         <div class="adm-foto">
           <div class="adm-foto-prev" id="foto-prev"></div>
           <div class="campo" style="flex:1">
-            <label for="f-foto-archivo">Subir imagen (JPG, PNG o WebP, máx. 5 MB)</label>
+            <label for="f-foto-archivo">Subir imagen (JPG, PNG o WebP, máx. 3 MB)</label>
             <input id="f-foto-archivo" type="file" accept="image/jpeg,image/png,image/webp">
             <label for="f-foto">o URL de la imagen</label>
             <input id="f-foto" name="foto" maxlength="500" placeholder="/assets/img/… o https://…">
@@ -177,7 +174,6 @@
 <!-- Etiquetas para imprimir -->
 <div id="etiquetas" class="etiquetas" aria-hidden="true"></div>
 
-<script src="/assets/vendor/supabase.js"></script>
 <script src="/assets/vendor/qrcode.js"></script>
 <script src="/assets/js/config.js"></script>
 <script src="/assets/js/api.js"></script>
